@@ -22,6 +22,7 @@ const CITIES = [
     season: 'Spring',
     makers: 7,
     tagline: 'Bagels, street food and five boroughs full of makers.',
+    note: "Bagels for breakfast, a street art walk in Brooklyn by lunch. Save me a black and white cookie!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Everything bagel seasoning', icon: 'wheat', label: 'Bagel spice' },
       { name: 'Small-batch hot honey', icon: 'droplet', label: 'Hot honey' },
@@ -53,6 +54,7 @@ const CITIES = [
     season: 'Summer',
     makers: 6,
     tagline: 'Coffee roasters, market stalls and evergreen views of the Sound.',
+    note: "Rain on the Sound, espresso in my mug and blackberry jam on everything. Wish you were here!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Small-batch espresso beans', icon: 'coffee', label: 'Espresso beans' },
       { name: 'Wild blackberry jam', icon: 'grape', label: 'Blackberry jam' },
@@ -84,6 +86,7 @@ const CITIES = [
     season: 'Summer',
     makers: 6,
     tagline: 'Hot chicken spice, honky-tonk records and songs written on Broadway.',
+    note: "Hot chicken spice, a fresh vinyl single and a songwriter night on Broadway. Turn it up!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Hot chicken spice blend', icon: 'flame', label: 'Hot chicken spice' },
       { name: 'Tennessee sorghum syrup', icon: 'droplet', label: 'Sorghum syrup' },
@@ -115,6 +118,7 @@ const CITIES = [
     season: 'Summer',
     makers: 5,
     tagline: 'Island coffee, tropical fruit and the aloha spirit of Oahu.',
+    note: "Aloha! Island coffee at sunrise and a ukulele lesson by sunset.", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Hawaii-grown coffee', icon: 'coffee', label: 'Island coffee' },
       { name: 'Passion fruit butter', icon: 'citrus', label: 'Fruit butter' },
@@ -146,6 +150,7 @@ const CITIES = [
     season: 'Fall',
     makers: 6,
     tagline: 'Chowder, cobblestones and the city where American history began.',
+    note: "Chowder by the harbor, then the whole Freedom Trail before dinner. History tastes good!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'New England chowder mix', icon: 'wheat', label: 'Chowder mix' },
       { name: 'Cranberry relish', icon: 'grape', label: 'Cranberry relish' },
@@ -177,6 +182,7 @@ const CITIES = [
     season: 'Fall',
     makers: 6,
     tagline: 'Breakfast tacos, barbecue rubs and live music every night of the week.',
+    note: "Breakfast tacos, a gig poster for my wall and live music every night of the week.", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Brisket barbecue rub', icon: 'flame', label: 'BBQ rub' },
       { name: 'Roasted salsa verde', icon: 'leaf', label: 'Salsa verde' },
@@ -208,6 +214,7 @@ const CITIES = [
     season: 'Fall',
     makers: 5,
     tagline: 'Desert sunsets, neon lights and kitchens that never close.',
+    note: "Desert sunsets, wildflower honey and neon as far as I can see. Bring sunglasses!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Chili-lime desert seasoning', icon: 'flame', label: 'Chili-lime spice' },
       { name: 'Prickly pear candy', icon: 'cookie', label: 'Prickly pear candy' },
@@ -239,6 +246,7 @@ const CITIES = [
     season: 'Winter',
     makers: 6,
     tagline: 'Chicory coffee, Creole spice and jazz on every corner.',
+    note: "Chicory coffee, beignets and jazz on every corner. Laissez les bons temps rouler!", // Marlo's handwritten note on the back of the postcard
     items: [
       { name: 'Chicory coffee blend', icon: 'coffee', label: 'Chicory coffee' },
       { name: 'Creole seasoning', icon: 'flame', label: 'Creole spice' },

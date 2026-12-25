@@ -49,6 +49,7 @@
       run += 1;
       const mine = run;
       frames = new Array(COUNT);
+      section.classList.remove('is-drawn'); // show the poster until this set's frames arrive
       decoded.forEach((b) => b.close && b.close());
       decoded = new Map();
       busy = new Set();
@@ -130,6 +131,7 @@
       const fy = set === 'wide' ? 0.86 : 0.5; // when cropping top and bottom, keep the box
       ctx.drawImage(pic, (cw - pw * s) / 2, (ch - ph * s) * fy, pw * s, ph * s);
       drawn = i;
+      section.classList.add('is-drawn'); // the canvas now covers the poster
     }
 
     function size() {
@@ -203,6 +205,7 @@
     let move = null; // the scene change under way
     let held = false; // arrived from below: stay on the last scene until that scroll runs out
     let touching = false;
+    let moved = false;
 
     /* Opening: Marlo flies in, unless the visitor is already scrolling */
     let intro = pos < 0.02 ? 0 : OPEN;
@@ -249,6 +252,7 @@
             else if (queued) go(scene + queued);
           }
         } else if (!held) pos = posAt();
+        if (pos > 0.05 && !moved) { moved = true; section.classList.add('has-moved'); } // the scroll hint has done its job
         const goal = frameFor(pos);
         head += (goal - head) * (1 - Math.exp(-dt * 26));
         if (Math.abs(goal - head) < 0.05) head = goal;

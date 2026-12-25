@@ -1,0 +1,5 @@
+# Development files that are not part of the website
+tests/
+docs/
+README.md
+.gitignore

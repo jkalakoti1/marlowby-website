@@ -124,6 +124,70 @@ function scrollToSection(id) {
   if (target) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
 
+/* =========================================================
+   Pop-ups and the Back button. Each open pop-up (menu, city box, orders, Ask Marlo)
+   adds a step to the browser history, so Back on a phone closes it instead of leaving the site.
+   ========================================================= */
+
+const openLayers = []; // names of open pop-ups that added a history step, oldest first
+const layerClosers = {}; // name -> function that closes it without touching history
+let popsToSkip = 0;
+let afterPops = [];
+let afterTimer = 0;
+
+function flushAfterPops() {
+  clearTimeout(afterTimer);
+  const run = afterPops;
+  afterPops = [];
+  // Wait a frame: Safari ignores a scroll asked for in the same moment the page is unlocked
+  if (run.length) requestAnimationFrame(() => run.forEach((fn) => fn()));
+}
+
+// While a pop-up is open the browser must not move the page when its history step is undone
+let restoreTimer = 0;
+function holdScroll(hold) {
+  clearTimeout(restoreTimer);
+  if (hold) history.scrollRestoration = 'manual';
+  else restoreTimer = setTimeout(() => { if (!openLayers.length) history.scrollRestoration = 'auto'; }, 700);
+}
+
+function layerOpened(name, url) {
+  if (openLayers.includes(name)) return;
+  try {
+    holdScroll(true);
+    history.pushState({ marlowbyLayer: name }, '', url);
+    openLayers.push(name);
+  } catch {
+    // Some embedded previews do not allow history changes: the pop-up still works, Back just leaves
+  }
+}
+
+/** A pop-up was closed by its own button, Escape or a link: take its history step back out. */
+function layerClosed(name, then) {
+  const i = openLayers.lastIndexOf(name);
+  if (i < 0) {
+    if (then) then();
+    return;
+  }
+  openLayers.splice(i, 1);
+  popsToSkip += 1;
+  if (then) afterPops.push(then);
+  clearTimeout(afterTimer);
+  afterTimer = setTimeout(flushAfterPops, 450); // in case the browser never reports the step back
+  history.back();
+}
+
+window.addEventListener('popstate', () => {
+  if (popsToSkip > 0) {
+    popsToSkip -= 1;
+    flushAfterPops();
+  } else {
+    const name = openLayers.pop();
+    if (name && layerClosers[name]) layerClosers[name]();
+  }
+  if (!openLayers.length) holdScroll(false);
+});
+
 const easeOut = (t) => 1 - Math.pow(1 - t, 4);
 const easeGlide = (t) => (1 - Math.cos(Math.PI * t)) / 2; // gentle start and landing
 
@@ -174,6 +238,28 @@ function postcardHTML(city, { tag = 'figure', extraClass = '' } = {}) {
       </svg>
       <${caption} class="postcard-caption"><span class="postcard-greet">Greetings from</span><span class="postcard-city">${escapeHtml(city.city)}</span></${caption}>
     </${tag}>`;
+}
+
+/** A catalog postcard that turns over on hover (computers only) to show a note from Marlo. */
+function postcardFlipHTML(city) {
+  const month = city.ships.split(' ')[0].slice(0, 3).toUpperCase();
+  return `
+    <div class="pc-flip">
+      <div class="pc-flip-inner">
+        <div class="pc-face pc-front">${postcardHTML(city, { tag: 'div', extraClass: 'postcard--card' })}</div>
+        <div class="pc-face pc-back" aria-hidden="true" style="--accent:${city.color}">
+          <div class="pc-back-note">
+            <p>${escapeHtml(city.note || '')}</p>
+            <span class="pc-back-sign">${logoMarkSVG(22)}<span>Marlo</span></span>
+          </div>
+          <div class="pc-back-side">
+            <span class="pc-back-stamp"><b>${city.code}</b><small>Air mail</small></span>
+            <svg class="pc-back-postmark" viewBox="0 0 70 70"><circle cx="35" cy="35" r="30" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="35" cy="35" r="23" fill="none" stroke="currentColor" stroke-width="1"/><text x="35" y="33" text-anchor="middle">${month}</text><text x="35" y="45" text-anchor="middle">${city.ships.split(' ')[1] || ''}</text></svg>
+            <span class="pc-back-to"><span>To: you</span><span>Your doorstep</span><span>U.S.A.</span></span>
+          </div>
+        </div>
+      </div>
+    </div>`;
 }
 
 const CLOUD_PATH = 'M30 90h140a26 26 0 0 0 4-51.7 38 38 0 0 0-72-14 28 28 0 0 0-46 22A22 22 0 0 0 30 90Z';
@@ -510,7 +596,8 @@ navLinksEl.addEventListener('pointerleave', () => moveNavIndicator($('.nav-link.
 
 const menuBtn = $('#menu-btn');
 const mobileMenu = $('#mobile-menu');
-function setMenu(open) {
+function setMenu(open, { fromHistory = false, then } = {}) {
+  const was = mobileMenu.classList.contains('is-open');
   menuBtn.setAttribute('aria-expanded', String(open));
   menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
   mobileMenu.classList.toggle('is-open', open);
@@ -518,10 +605,18 @@ function setMenu(open) {
   document.body.classList.toggle('menu-open', open);
   document.body.classList.toggle('is-locked', open);
   onScroll();
+  if (open && !was) layerOpened('menu');
+  else if (!open && was && !fromHistory) layerClosed('menu', then);
+  else if (then) then();
 }
+layerClosers.menu = () => setMenu(false, { fromHistory: true });
 menuBtn.addEventListener('click', () => setMenu(menuBtn.getAttribute('aria-expanded') !== 'true'));
 mobileMenu.addEventListener('click', (e) => {
-  if (e.target.closest('a')) setMenu(false);
+  const link = e.target.closest('a[href^="#"]');
+  if (!link) return;
+  // Close the menu first, then go to the section, so Back still works as expected afterwards
+  e.preventDefault();
+  setMenu(false, { then: () => (link.hasAttribute('data-gift-link') ? goGift() : scrollToSection(link.getAttribute('href').slice(1))) });
 });
 
 const revealObserver = new IntersectionObserver(
@@ -784,7 +879,7 @@ function renderFlightMap() {
         const ly = c.id === 'boston' ? p.y - 14 : c.id === 'new-york' ? p.y + 22 : p.y + (below ? 22 : -14);
         return `
           <g class="flight-node" data-map-city="${c.id}" tabindex="0" role="button" aria-label="Select ${escapeHtml(c.city)}" style="--c:${c.color}">
-            <circle cx="${p.x}" cy="${p.y}" r="18" fill="transparent"/>
+            <circle class="node-hit" cx="${p.x}" cy="${p.y}" r="26" fill="transparent"/>
             <circle class="node-ring" cx="${p.x}" cy="${p.y}" r="10"/>
             <circle class="node-dot" cx="${p.x}" cy="${p.y}" r="5"/>
             <text class="flight-node-label" x="${lx}" y="${ly}" text-anchor="middle">${escapeHtml(c.short)}</text>
@@ -1004,7 +1099,7 @@ function renderCityCards() {
       (city) => `
       <article class="city-card" data-city-id="${city.id}" tabindex="0" role="button" data-cursor="Open"
         aria-label="Open the ${escapeHtml(city.city)} box" style="--accent:${city.color};--tint:${city.tint}">
-        ${postcardHTML(city, { tag: 'div', extraClass: 'postcard--card' })}
+        ${postcardFlipHTML(city)}
         <div class="city-body">
           <div class="city-top">
             <span class="status ${city.number === 1 ? 'status--launch' : ''}">${city.number === 1 ? 'First stop' : `Box ${pad3(city.number)}`}</span>
@@ -1685,7 +1780,373 @@ voteListEl.addEventListener('click', (e) => {
 
 function renderWaitlistStatus() {
   if (state.waitlistEmail) waitlistStatusEl.textContent = `You're on the waitlist as ${state.waitlistEmail}. Your first box is on us.`;
+  renderWaitlistPass(false);
 }
+
+/* =========================================================
+   City quiz: three taps, then Marlo picks a box and opens it
+   ========================================================= */
+
+const seasonMonths = (season) => {
+  const months = CITIES.filter((c) => c.season === season).map((c) => c.ships.split(' ')[0]);
+  return months.length > 1 ? `${months[0]} to ${months[months.length - 1]}` : months[0] || '';
+};
+
+const QUIZ = [
+  {
+    key: 'flavor',
+    title: 'Pick a flavor',
+    options: [
+      { id: 'sweet', label: 'Sweet', hint: 'Cookies, fudge and brittle', icon: 'cookie' },
+      { id: 'spicy', label: 'Spicy', hint: 'Hot honey, rubs and Creole spice', icon: 'flame' },
+      { id: 'savory', label: 'Savory', hint: 'Bagel spice, chowder and grits', icon: 'wheat' },
+      { id: 'coffee', label: 'Coffee', hint: 'Roasts from three cities', icon: 'coffee' }
+    ]
+  },
+  {
+    key: 'setting',
+    title: 'Pick a setting',
+    options: [
+      { id: 'lights', label: 'City lights', hint: 'Skylines and neon', icon: 'sparkles' },
+      { id: 'water', label: 'On the water', hint: 'Harbors, islands and the Sound', icon: 'droplet' },
+      { id: 'music', label: 'Live music', hint: 'From honky-tonks to jazz', icon: 'music' },
+      { id: 'history', label: 'Old streets', hint: 'Cobblestones and history', icon: 'map' }
+    ]
+  },
+  {
+    key: 'season',
+    title: 'When should it arrive?',
+    options: ['Spring', 'Summer', 'Fall', 'Winter'].map((s, i) => ({ id: s, label: s, hint: seasonMonths(s), icon: ['leaf', 'citrus', 'nut', 'gem'][i] }))
+  }
+];
+
+// How well each city fits each answer, from what is in its box (the season comes from the city's ship month)
+const QUIZ_POINTS = {
+  flavor: {
+    sweet: { 'new-york': 1, seattle: 1, nashville: 1, honolulu: 2, boston: 2, austin: 1, 'las-vegas': 2, 'new-orleans': 1 },
+    spicy: { 'new-york': 1, nashville: 2, austin: 2, 'las-vegas': 1, 'new-orleans': 2 },
+    savory: { 'new-york': 2, seattle: 1, nashville: 1, boston: 2, austin: 1 },
+    coffee: { seattle: 2, honolulu: 2, 'new-orleans': 2 }
+  },
+  setting: {
+    lights: { 'new-york': 2, 'las-vegas': 2, austin: 1 },
+    water: { seattle: 2, honolulu: 2, boston: 1 },
+    music: { nashville: 2, austin: 2, 'new-orleans': 2 },
+    history: { boston: 2, 'new-orleans': 1, 'new-york': 1 }
+  }
+};
+
+/** The best city for a set of answers. Ties go to the stronger flavor match, then the earlier box. */
+function quizPick(answers) {
+  const score = (c) => {
+    const flavor = QUIZ_POINTS.flavor[answers.flavor]?.[c.id] || 0;
+    const setting = QUIZ_POINTS.setting[answers.setting]?.[c.id] || 0;
+    const season = answers.season === c.season ? 2 : 0;
+    return [flavor + setting + season, flavor, -c.number];
+  };
+  return CITIES.slice().sort((a, b) => {
+    const [x, y] = [score(a), score(b)];
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+  })[0];
+}
+
+const quizCardEl = $('#quiz-card');
+const quizStatusEl = $('#quiz-status');
+const quizState = { step: 0, answers: {} };
+
+function renderQuiz(focus = false) {
+  const s = quizState.step;
+  if (s >= QUIZ.length) {
+    renderQuizResult(focus);
+    return;
+  }
+  const q = QUIZ[s];
+  quizCardEl.innerHTML = `
+    <div class="quiz-top">
+      <span class="quiz-step">Question ${s + 1} of ${QUIZ.length}</span>
+      <span class="quiz-dots" aria-hidden="true">${QUIZ.map((_, i) => `<i class="${i < s ? 'is-done' : i === s ? 'is-on' : ''}"></i>`).join('')}</span>
+    </div>
+    <h3 class="quiz-q" tabindex="-1">${q.title}</h3>
+    <div class="quiz-options" role="group" aria-label="${q.title}">
+      ${q.options
+        .map(
+          (o, i) => `<button type="button" class="quiz-opt" data-quiz-answer="${o.id}" style="--i:${i}" aria-pressed="${quizState.answers[q.key] === o.id}">
+          <span class="quiz-opt-ico">${goodArt(o.icon)}</span><span class="quiz-opt-text"><strong>${o.label}</strong><small>${escapeHtml(o.hint)}</small></span>
+        </button>`
+        )
+        .join('')}
+    </div>
+    ${s > 0 ? '<button type="button" class="quiz-link" data-quiz-back>Back</button>' : ''}`;
+  if (focus) {
+    $('.quiz-q', quizCardEl).focus({ preventScroll: true });
+    quizStatusEl.textContent = `Question ${s + 1} of ${QUIZ.length}: ${q.title}`;
+  }
+}
+
+function renderQuizResult(focus) {
+  const city = quizPick(quizState.answers);
+  quizCardEl.innerHTML = `
+    <div class="quiz-result" style="--accent:${city.color};--tint:${city.tint}">
+      <div class="quiz-top"><span class="quiz-step">Marlo picks</span><span class="quiz-dots" aria-hidden="true">${QUIZ.map(() => '<i class="is-done"></i>').join('')}</span></div>
+      <h3 class="quiz-q" tabindex="-1">${escapeHtml(city.box)}<small>${escapeHtml(city.city)} · ships ${escapeHtml(city.ships)}</small></h3>
+      <button type="button" class="unbox unbox--quiz" id="quiz-unbox" aria-label="The ${escapeHtml(city.box)} box. Tap to close or open it"></button>
+      <p class="quiz-why">${escapeHtml(city.tagline)}</p>
+      <div class="quiz-actions">
+        <button type="button" class="btn btn--accent btn--sm" data-open-city="${city.id}"><span>Open the full box</span>${ICON_ARROW}</button>
+        <button type="button" class="btn btn--ghost btn--sm" data-order-city="${city.id}"><span>Start a demo order</span></button>
+        <button type="button" class="quiz-link" data-quiz-restart>Take it again</button>
+      </div>
+    </div>`;
+  const box = $('#quiz-unbox');
+  mountUnbox(box, city);
+  setTimeout(() => setUnboxOpen(box, true), reduceMotion ? 0 : 380);
+  setNimbusMood($('#quiz-marlo'), 'happy');
+  quizStatusEl.textContent = `Marlo picks the ${city.box} box from ${city.city}, shipping ${city.ships}.`;
+  if (focus) $('.quiz-q', quizCardEl).focus({ preventScroll: true });
+}
+
+quizCardEl.addEventListener('click', (e) => {
+  const opt = e.target.closest('[data-quiz-answer]');
+  if (opt) {
+    quizState.answers[QUIZ[quizState.step].key] = opt.dataset.quizAnswer;
+    opt.setAttribute('aria-pressed', 'true');
+    opt.classList.add('is-picked');
+    quizState.step += 1;
+    setTimeout(() => renderQuiz(true), reduceMotion ? 0 : 260);
+    return;
+  }
+  if (e.target.closest('[data-quiz-back]')) {
+    quizState.step = Math.max(0, quizState.step - 1);
+    renderQuiz(true);
+    return;
+  }
+  const box = e.target.closest('#quiz-unbox');
+  if (box) {
+    setUnboxOpen(box, !box.hasAttribute('data-open'));
+    return;
+  }
+  if (e.target.closest('[data-quiz-restart]')) {
+    quizState.step = 0;
+    quizState.answers = {};
+    setNimbusMood($('#quiz-marlo'), 'fly');
+    renderQuiz(true);
+  }
+});
+
+/* =========================================================
+   Boarding pass: after joining the waitlist, Marlo hands over a pass for Box 001
+   ========================================================= */
+
+const waitlistPassEl = $('#waitlist-pass');
+const FIRST_CITY = CITIES[0];
+
+/** The passenger name on the pass: the part of the email before the @, in capitals. */
+function passengerFromEmail(email) {
+  const name = String(email || '').split('@')[0].replace(/[^a-z0-9]+/gi, ' ').trim().toUpperCase();
+  return name.slice(0, 16).trim() || 'YOU';
+}
+
+function renderWaitlistPass(handOver) {
+  if (!state.waitlistEmail) {
+    waitlistPassEl.hidden = true;
+    return;
+  }
+  const c = FIRST_CITY;
+  const who = passengerFromEmail(state.waitlistEmail);
+  waitlistPassEl.hidden = false;
+  waitlistPassEl.innerHTML = `
+    <div class="wl-pass ${handOver && !reduceMotion ? 'is-handed' : ''}" role="img" aria-label="Boarding pass for ${escapeHtml(who)}: Marlowby Air flight MB 001, Box 001 ${escapeHtml(c.box)} from ${escapeHtml(c.city)}, departs ${escapeHtml(c.ships)}, first box free.">
+      <div class="wl-pass-main">
+        <div class="wl-pass-band"><span>Marlowby Air</span><span>${ICON_PLANE} Boarding pass</span></div>
+        <div class="wl-pass-route">
+          <span><b>${c.code}</b><small>${escapeHtml(c.city)}</small></span>
+          <i aria-hidden="true"></i>
+          <span><b>YOU</b><small>Your doorstep</small></span>
+        </div>
+        <div class="wl-pass-grid">
+          <span><small>Passenger</small><strong>${escapeHtml(who)}</strong></span>
+          <span><small>Flight</small><strong>MB 001</strong></span>
+          <span><small>Departs</small><strong>${escapeHtml(c.ships)}</strong></span>
+          <span><small>Fare</small><strong>First box free</strong></span>
+        </div>
+      </div>
+      <div class="wl-pass-stub">
+        <span class="wl-pass-box">Box ${pad3(c.number)}</span>
+        <span class="wl-pass-ed">${escapeHtml(c.box)}</span>
+        <span class="wl-pass-bars" aria-hidden="true"></span>
+      </div>
+    </div>
+    <button type="button" class="btn btn--ghost-light btn--sm" id="save-pass-btn"><span>Save pass as a picture</span></button>`;
+}
+
+/** Draws the pass onto a canvas, with the page's own fonts, and downloads it as a PNG. */
+async function drawPass({ withMarlo = true } = {}) {
+  const c = FIRST_CITY;
+  const who = passengerFromEmail(state.waitlistEmail);
+  await Promise.all(['700 40px "DM Sans"', '500 20px "DM Sans"', '400 40px "DM Serif Display"', '700 30px "Caveat"'].map((f) => document.fonts?.load(f)));
+  const W = 1200, H = 560;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const x = cv.getContext('2d');
+  const rr = (l, t, w, h, r) => {
+    x.beginPath();
+    x.moveTo(l + r, t);
+    x.arcTo(l + w, t, l + w, t + h, r);
+    x.arcTo(l + w, t + h, l, t + h, r);
+    x.arcTo(l, t + h, l, t, r);
+    x.arcTo(l, t, l + w, t, r);
+    x.closePath();
+  };
+  // Sky
+  const sky = x.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#bcd6ff');
+  sky.addColorStop(1, '#eaf2ff');
+  x.fillStyle = sky;
+  x.fillRect(0, 0, W, H);
+  // Card, with a stub on the right
+  const L = 60, T = 60, CW = 1080, CH = 440, STUB = 300;
+  x.save();
+  rr(L, T, CW, CH, 30);
+  x.fillStyle = '#ffffff';
+  x.fill();
+  x.clip();
+  x.fillStyle = '#2669ea';
+  x.fillRect(L, T, CW - STUB, 92);
+  x.fillStyle = '#eef4ff';
+  x.fillRect(L + CW - STUB, T, STUB, CH);
+  x.restore();
+  rr(L, T, CW, CH, 30);
+  x.lineWidth = 4;
+  x.strokeStyle = '#1c2f4d';
+  x.stroke();
+  // Perforation with notches
+  const px = L + CW - STUB;
+  x.setLineDash([10, 10]);
+  x.lineWidth = 3;
+  x.beginPath();
+  x.moveTo(px, T + 22);
+  x.lineTo(px, T + CH - 22);
+  x.stroke();
+  x.setLineDash([]);
+  [T, T + CH].forEach((y) => {
+    x.beginPath();
+    x.arc(px, y, 18, 0, Math.PI * 2);
+    x.fillStyle = y === T ? '#bcd6ff' : '#e6efff';
+    x.fill();
+    x.lineWidth = 4;
+    x.stroke();
+  });
+  // Band
+  x.fillStyle = '#ffffff';
+  x.textBaseline = 'middle';
+  x.font = '700 30px "DM Sans", sans-serif';
+  x.fillText('MARLOWBY AIR', L + 40, T + 47);
+  x.font = '600 22px "DM Sans", sans-serif';
+  x.textAlign = 'right';
+  x.fillText('BOARDING PASS', px - 36, T + 47);
+  x.textAlign = 'left';
+  // Route
+  x.fillStyle = '#0b1b33';
+  x.font = '700 104px "DM Sans", sans-serif';
+  x.fillText(c.code, L + 40, T + 178);
+  x.textAlign = 'right';
+  x.fillText('YOU', px - 36, T + 178);
+  x.textAlign = 'left';
+  x.fillStyle = '#5f6c82';
+  x.font = '500 22px "DM Sans", sans-serif';
+  x.fillText(c.city, L + 44, T + 246);
+  x.textAlign = 'right';
+  x.fillText('Your doorstep', px - 38, T + 246);
+  x.textAlign = 'left';
+  x.setLineDash([8, 9]);
+  x.strokeStyle = '#2669ea';
+  x.lineWidth = 4;
+  x.beginPath();
+  x.moveTo(L + 270, T + 182);
+  x.quadraticCurveTo((L + 270 + px - 230) / 2, T + 118, px - 230, T + 182);
+  x.stroke();
+  x.setLineDash([]);
+  // Fields
+  const fields = [['PASSENGER', who], ['FLIGHT', 'MB 001'], ['DEPARTS', c.ships], ['FARE', 'First box free']];
+  const colW = (CW - STUB - 80) / 4;
+  fields.forEach(([k, v], i) => {
+    const fx = L + 40 + i * colW;
+    x.fillStyle = '#5f6c82';
+    x.font = '600 17px "DM Sans", sans-serif';
+    x.fillText(k, fx, T + 316);
+    x.fillStyle = '#0b1b33';
+    x.font = '700 24px "DM Sans", sans-serif';
+    let val = v;
+    while (x.measureText(val).width > colW - 14 && val.length > 3) val = val.slice(0, -2) + '…';
+    x.fillText(val, fx, T + 352);
+  });
+  // Stub
+  x.fillStyle = '#0b1b33';
+  x.font = '400 54px "DM Serif Display", serif';
+  x.fillText(`Box ${pad3(c.number)}`, px + 34, T + 214);
+  x.fillStyle = '#5f6c82';
+  x.font = '600 22px "DM Sans", sans-serif';
+  x.fillText(c.box, px + 36, T + 256);
+  let seed = [...who].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  let bx = px + 36;
+  x.fillStyle = '#0b1b33';
+  while (bx < L + CW - 34) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const w = 2 + (seed % 5);
+    x.fillRect(bx, T + 300, w, 70);
+    bx += w + 3 + ((seed >> 8) % 4);
+  }
+  x.fillStyle = '#2669ea';
+  x.font = '700 30px "Caveat", cursive';
+  x.fillText(`see you in ${c.ships.split(' ')[0]}! – Marlo`, L + 40, T + CH - 30);
+  // Marlo, waving from the stub's top corner
+  if (withMarlo) {
+    const svg = mascotSVG('happy').replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+    const img = new Image();
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await img.decode();
+    x.drawImage(img, L + CW - 210, T - 40, 190, 147);
+  }
+  return new Promise((resolve, reject) => {
+    try {
+      cv.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not make the picture'))), 'image/png');
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function savePass(btn) {
+  btn.disabled = true;
+  let blob;
+  try {
+    blob = await drawPass();
+  } catch {
+    // Some browsers will not export a canvas that has a drawing in it: save the pass without Marlo
+    try {
+      blob = await drawPass({ withMarlo: false });
+    } catch {
+      toast('Sorry, this browser could not save the pass');
+      btn.disabled = false;
+      return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'marlowby-boarding-pass.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  btn.disabled = false;
+  toast('Boarding pass saved');
+}
+
+waitlistPassEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('#save-pass-btn');
+  if (btn) savePass(btn);
+});
 
 waitlistFormEl.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1706,6 +2167,7 @@ waitlistFormEl.addEventListener('submit', (e) => {
   waitlistEmailEl.value = '';
   waitlistFormEl.classList.add('is-success');
   renderWaitlistStatus();
+  renderWaitlistPass(true);
   setNimbusMood($('#waitlist-nimbus'), 'happy');
   confetti($('#waitlist-btn'));
   setTimeout(() => waitlistFormEl.classList.remove('is-success'), 2600);
@@ -1747,22 +2209,30 @@ const ordersModalEl = $('#orders-modal');
 const ordersModalPanelEl = $('#orders-modal-panel');
 let lastFocus = null;
 
-function openModal(modal, opener) {
-  lastFocus = opener || document.activeElement;
+function openModal(modal, opener, url) {
+  const already = modal.classList.contains('is-open');
+  if (!already) lastFocus = opener || document.activeElement;
   modal.classList.add('is-open');
   modal.setAttribute('aria-hidden', 'false');
   document.body.classList.add('is-locked');
   const panel = $('.modal-panel', modal);
   panel.scrollTop = 0;
   setTimeout(() => panel.focus({ preventScroll: true }), 50);
+  if (!already) layerOpened(modal.id, url);
 }
 
-function closeModal(modal) {
-  if (!modal.classList.contains('is-open')) return;
+function closeModal(modal, { fromHistory = false, then } = {}) {
+  if (!modal.classList.contains('is-open')) {
+    if (then) then();
+    return;
+  }
   modal.classList.remove('is-open');
   modal.setAttribute('aria-hidden', 'true');
   if (!$('.modal.is-open')) document.body.classList.remove('is-locked');
   if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+  if (fromHistory) {
+    if (then) then();
+  } else layerClosed(modal.id, then);
 }
 
 const CLOSE_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
@@ -1799,12 +2269,13 @@ function openCityModal(cityId, opener) {
       <div class="m-postcard">${postcardHTML(city)}</div>
       <div class="m-actions">
         <button type="button" class="btn btn--ghost" data-close><span>Back</span></button>
+        <button type="button" class="btn btn--ghost" data-copy-link="${city.id}"><span>Copy link</span></button>
         <button type="button" class="btn btn--accent" data-order-city="${city.id}"><span>Start a demo order with ${escapeHtml(city.short)}</span>${ICON_ARROW}</button>
       </div>
     </div>`;
   const box = $('#modal-unbox');
   mountUnbox(box, city);
-  openModal(cityModalEl, opener);
+  openModal(cityModalEl, opener, `#box-${city.id}`);
   setTimeout(() => setUnboxOpen(box, true), reduceMotion ? 0 : 650);
   growBars(cityModalPanelEl);
 }
@@ -1855,19 +2326,109 @@ cityModalEl.addEventListener('click', (e) => {
     closeModal(cityModalEl);
     return;
   }
+  const copyBtn = e.target.closest('[data-copy-link]');
+  if (copyBtn) {
+    copyCityLink(copyBtn.dataset.copyLink);
+    return;
+  }
   if (e.target.closest('#modal-unbox')) {
     const box = $('#modal-unbox');
     setUnboxOpen(box, !box.hasAttribute('data-open'));
     return;
   }
   const orderBtn = e.target.closest('[data-order-city]');
-  if (orderBtn) {
-    closeModal(cityModalEl);
-    startOrderWithCity(orderBtn.dataset.orderCity);
-  }
+  if (orderBtn) closeModal(cityModalEl, { then: () => startOrderWithCity(orderBtn.dataset.orderCity) });
 });
 
 $('#open-orders-btn').addEventListener('click', openOrdersModal);
+
+/** Copies a link that opens straight to one city's box. */
+async function copyCityLink(cityId) {
+  const link = `${location.href.split('#')[0]}#box-${cityId}`;
+  try {
+    await navigator.clipboard.writeText(link);
+  } catch {
+    // Older browsers, or pages without clipboard access
+    const field = document.createElement('textarea');
+    field.value = link;
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+    document.body.appendChild(field);
+    field.select();
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    field.parentNode.removeChild(field);
+    if (!copied) {
+      toast(`Copy this link: ${link}`);
+      return;
+    }
+  }
+  toast('Link copied');
+}
+
+/** A link like .../#box-austin opens that city's box when the page loads. */
+function openLinkedBox() {
+  const match = /^#box-([a-z-]+)$/.exec(location.hash);
+  if (!match || !CITIES.some((c) => c.id === match[1])) return;
+  history.replaceState(null, '', location.pathname + location.search); // Back then closes the box instead of leaving
+  $('#catalog').scrollIntoView({ behavior: 'instant', block: 'start' });
+  setTimeout(() => openCityModal(match[1]), 350);
+}
+
+/** "Give a gift" links: open the demo checkout with As a gift chosen. */
+function goGift() {
+  state.demoOrder.giftMode = 'gift';
+  state.demoOrder.activeConfirmation = null;
+  renderDemoSimulator();
+  scrollToSection('demo-order');
+}
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('[data-gift-link]');
+  if (!link || link.closest('#mobile-menu')) return;
+  e.preventDefault();
+  goGift();
+});
+
+/* Contact form: checks the fields, then opens the visitor's email app with the message ready */
+const contactForm = $('#contact-form');
+contactForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('#contact-name').value.trim();
+  const email = $('#contact-email').value.trim();
+  const topicEl = $('#contact-topic');
+  const message = $('#contact-message').value.trim();
+  const statusEl = $('#contact-status');
+  const missing = [
+    [!name, '#contact-name'],
+    [!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), '#contact-email'],
+    [!message, '#contact-message']
+  ].filter(([bad]) => bad);
+  $$('.contact-field input, .contact-field textarea', contactForm).forEach((f) => f.setAttribute('aria-invalid', 'false'));
+  if (missing.length) {
+    missing.forEach(([, sel]) => $(sel).setAttribute('aria-invalid', 'true'));
+    statusEl.textContent = 'Please add your name, a valid email and a message.';
+    statusEl.classList.add('is-error');
+    $(missing[0][1]).focus();
+    return;
+  }
+  statusEl.classList.remove('is-error');
+  const to = topicEl.value === 'makers' ? 'makers@marlowby.com' : 'hello@marlowby.com';
+  const subject = `Marlowby: ${topicEl.options[topicEl.selectedIndex].text}`;
+  const body = `${message}\n\n${name} (${email})`;
+  window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  statusEl.textContent = `Your email app should open with the message ready to send to ${to}. Nothing opened? Email ${to} directly.`;
+});
+
+/* Our story: three postcards from the route */
+const storyArt = $('#story-art');
+storyArt.insertAdjacentHTML('afterbegin', ['new-york', 'austin', 'honolulu'].map((id, i) => `<div class="story-card story-card--${i + 1}">${postcardHTML(getCityById(id), { tag: 'div' })}</div>`).join(''));
+$$('[data-year]').forEach((el) => (el.textContent = String(new Date().getFullYear())));
+layerClosers['city-modal'] = () => closeModal(cityModalEl, { fromHistory: true });
+layerClosers['orders-modal'] = () => closeModal(ordersModalEl, { fromHistory: true });
 
 ordersModalEl.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) {
@@ -1875,8 +2436,7 @@ ordersModalEl.addEventListener('click', (e) => {
     return;
   }
   if (e.target.closest('#orders-empty-cta')) {
-    closeModal(ordersModalEl);
-    scrollToSection('demo-order');
+    closeModal(ordersModalEl, { then: () => scrollToSection('demo-order') });
     return;
   }
   if (e.target.closest('#clear-demo-orders-btn')) {
@@ -1895,9 +2455,12 @@ ordersModalEl.addEventListener('click', (e) => {
     if (found) {
       state.demoOrder.activeConfirmation = { ...found };
       lastStageShown[found.orderId] = found.stageIndex;
-      closeModal(ordersModalEl);
-      renderDemoSimulator();
-      scrollToSection('demo-order');
+      closeModal(ordersModalEl, {
+        then: () => {
+          renderDemoSimulator();
+          scrollToSection('demo-order');
+        }
+      });
     }
   }
 });
@@ -1954,6 +2517,7 @@ renderCityCards();
 applyCatalogFilter(false);
 renderBillingToggle();
 renderPlans();
+renderQuiz();
 renderDemoSimulator();
 renderVotes();
 renderWaitlistStatus();
@@ -1962,6 +2526,9 @@ dealOnView(citiesGridEl);
 dealOnView(plansGridEl);
 observeReveals();
 restOffscreen();
+openLinkedBox();
+// A city link pasted into a tab that already shows the site
+window.addEventListener('hashchange', openLinkedBox);
 onScroll();
 // Two frames so the entrance starts from its hidden state
 requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add('is-ready')));
@@ -1974,4 +2541,14 @@ document.fonts?.ready.then(() => {
   positionBillingThumb();
   moveNavIndicator($('.nav-link.is-active'));
 });
+
+// Shared with assistant.js (Ask Marlo) and the tests
+window.Marlowby.ui = { openCityModal, scrollToSection, startOrderWithCity, layerOpened, layerClosed, layerClosers };
+window.Marlowby.logic = { quizPick, passengerFromEmail, cityMatches: (city, q) => {
+  const saved = [state.searchQuery, state.selectedRegion, state.selectedSeason];
+  [state.searchQuery, state.selectedRegion, state.selectedSeason] = [q.search || '', q.region || 'All', q.season || 'All'];
+  const hit = cityMatches(city);
+  [state.searchQuery, state.selectedRegion, state.selectedSeason] = saved;
+  return hit;
+} };
 })();
